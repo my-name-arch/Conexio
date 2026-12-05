@@ -3,8 +3,8 @@
 .env.*
 
 # Personal contact data and generated outputs
-contacts.csv
-interactions.csv
+/contacts.csv
+/interactions.csv
 .drafts_cache.json
 drafts.txt
 
