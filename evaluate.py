@@ -1,9 +1,11 @@
 """Conexio benchmark: 25 synthetic contacts, scoring checks, and draft quality metrics.
 
-  python evaluate.py                    # scoring only if no GEMINI_API_KEY, otherwise scoring + drafts
-  python evaluate.py --models gemini-3.8-flash gemini-3.5-flash --repeats 3 --workers 2
+  python evaluate.py --no-llm                        # scoring only (no API key needed)
+  python evaluate.py --models gemini-3.5-flash       # scoring + drafts (needs GEMINI_API_KEY in .env)
+  python evaluate.py --models gemini-3.5-flash --limit 10 --out benchmark/results_small.json
 
-Writes benchmark/*.csv (synthetic data) and benchmark_results.json. Never touches your real CSVs or draft cache.
+Free-tier Gemini allows 20 requests per model per day; when that runs out, the remaining calls are skipped.
+Writes benchmark/*.csv (synthetic data) and benchmark/results.json. Never touches your real CSVs or draft cache.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +26,7 @@ from Test import (CANDIDATE_MODELS, DEFAULT_AS_OF, POLICY_REGIMES, _call_gemini_
 load_dotenv()
 BENCH = Path("benchmark")
 CONTACTS_CSV, INTERACTIONS_CSV = BENCH / "contacts.csv", BENCH / "interactions.csv"
+MAX_WAIT_S = 180  # longest retry wait worth sitting through
 call_once = _call_gemini_api.__wrapped__  # skip tenacity retries so latency and schema adherence are measured raw
 
 # (name, category, how_we_met, closeness, relevance, [(days_before_as_of, channel, notes[, mutuality])])  # edge case
@@ -132,17 +135,24 @@ def retry_wait(error: Exception, attempt: int) -> float | None:
         return None
     hinted = re.search(r"retry in ([\d.]+)s|retryDelay'?\"?:\s*'?\"?(\d+)s", msg)  # Gemini often says how long to wait
     if hinted:
-        return float(hinted.group(1) or hinted.group(2)) + 1
+        wait = float(hinted.group(1) or hinted.group(2)) + 1
+        return None if wait > MAX_WAIT_S else wait  # hours-long waits mean the daily quota is used up: give up
     return min(10 * 2 ** attempt, 120)  # 10s, 20s, 40s, 80s, 120s
 
 
-def draft_report(client, models, as_of, repeats, workers, max_retries) -> dict:
+def draft_report(client, models, as_of, repeats, workers, max_retries, limit=None) -> dict:
     queue = load_queue_from_csvs(CONTACTS_CSV, INTERACTIONS_CSV, as_of)
+    if limit:
+        queue = queue.head(limit)
     jobs = [(m, row, r) for m in models for _, row in queue.iterrows() for r in range(repeats)]
+    out_of_quota: set[str] = set()  # models whose daily quota ran out: skip their remaining calls
 
     def run(job):
         model, row, rep = job
         rec = {"model": model, "name": row["name"], "closeness": int(row["closeness"]), "repeat": rep, "error": None, "retries": 0}
+        if model in out_of_quota:
+            print(f"  {model:<22} {row['name']:<24} skipped (daily quota used up)", flush=True)
+            return rec | {"ok": False, "error": "api: skipped, daily quota used up", "latency_s": 0.0}
         for attempt in range(max_retries + 1):
             t = time.perf_counter()  # latency covers the final attempt only, not time spent waiting
             try:
@@ -155,6 +165,8 @@ def draft_report(client, models, as_of, repeats, workers, max_retries) -> dict:
                 if quota := re.findall(r"'quotaId': '([^']*)'.*?'quotaValue': '([^']*)'", str(e)):
                     rec["quota_hit"] = [f"{qid} (limit {val})" for qid, val in quota]  # which free-tier limit was hit
                 wait = retry_wait(e, attempt)
+                if "429" in str(e) and wait is None:
+                    out_of_quota.add(model)
                 if wait is not None and attempt < max_retries:
                     rec["retries"] += 1
                     print(f"  {model:<22} {row['name']:<24} rate limited, retrying in {wait:.0f}s", flush=True)
@@ -193,8 +205,9 @@ def main() -> None:
     p.add_argument("--repeats", type=int, default=1)
     p.add_argument("--workers", type=int, default=2, help="parallel API calls (lower it if you hit 429 rate limits)")
     p.add_argument("--max-retries", type=int, default=5, help="retries per call on 429/503, with waits")
+    p.add_argument("--limit", type=int, default=None, help="only draft the first N contacts in the queue")
     p.add_argument("--no-llm", action="store_true")
-    p.add_argument("--out", type=Path, default=Path("benchmark_results.json"))
+    p.add_argument("--out", type=Path, default=BENCH / "results.json")
     args = p.parse_args()
 
     as_of = DEFAULT_AS_OF
@@ -202,7 +215,7 @@ def main() -> None:
     results = {"as_of": as_of.isoformat(), "scoring": scoring_report(as_of), "drafts": None}
     if not args.no_llm and os.getenv("GEMINI_API_KEY"):
         from google import genai
-        results["drafts"] = draft_report(genai.Client(api_key=os.getenv("GEMINI_API_KEY")), args.models, as_of, args.repeats, args.workers, args.max_retries)
+        results["drafts"] = draft_report(genai.Client(api_key=os.getenv("GEMINI_API_KEY")), args.models, as_of, args.repeats, args.workers, args.max_retries, args.limit)
     args.out.write_text(json.dumps(results, indent=2, default=str), encoding="utf-8")
 
     s = results["scoring"]
