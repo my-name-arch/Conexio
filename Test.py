@@ -48,6 +48,7 @@ POLICY_REGIMES: dict[str, tuple[float, float, float]] = {
     "relaxed_personal": (0.02, 0.50, 0.50),
 }
 
+# Version C from the prompt experiment (RESULTS.md): cut invented details in drafts from 72% to 21%.
 LLM_SYSTEM_INSTRUCTION = """You draft concise, genuine check-in emails from Dooley.
 
 Tone Guidelines:
@@ -57,12 +58,15 @@ Tone Guidelines:
 Content Rules:
 - NEVER use generic filler
 - NEVER state time elapsed since last contact.
-- Connect their recent interaction note or how you met to a concrete thought or current context instead of merely repeating the note back.
+- Refer to one specific thing from the history in your own words. Do not add new context that is not in the history.
 - End with ONE specific, easy-to-answer question about their project, grad school, or current focus. Avoid open-ended burdens like "let me know when you have time to catch up."
 - Do not invent facts, meetings, or details not present in the provided history.
 - Respect whether interactions were mutual or one-sided (unanswered); do not assume a reply when the latest touchpoint was one-sided.
-- Explain why you are reaching out in a single sentence.
-- Include notes from all of the interactions provided, not just the most recent one, in a natural way that flows with the email."""
+- Say why you are reaching out in one sentence, using only what is in the history (for example, to follow up on what you discussed).
+- Mention only the one or two notes most worth following up on.
+- Keep the email body under 60 words.
+- NEVER say the sender did, started, read, applied to, finished, decided or is working on anything unless the history says so. If a note records a suggestion or plan, you may thank them for it or ask about it, but do not claim it was acted on.
+- Do not add personal details, feelings about specific events, or physical details that are not in the history."""
 
 STARTER_CONTACTS = [
     {"contact_id": 1, "name": "Jordan Rivera", "how_we_met": "Data science meetup", "closeness": 2, "relevance": 4},

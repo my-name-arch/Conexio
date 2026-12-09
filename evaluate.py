@@ -215,6 +215,33 @@ def draft_report(client, models, as_of, repeats, workers, max_retries, limit=Non
     return {"wall_clock_s": round(time.perf_counter() - start, 1), "summary": summarize(records), "records": records}
 
 
+# ---- Prompt experiment: alternative system prompts, swapped in only while the benchmark runs ----
+import Test as _test
+
+# The original prompt (Dec 5 version of Test.py), frozen here so the experiment stays reproducible.
+CURRENT_PROMPT = 'You draft concise, genuine check-in emails from Dooley.\n\nTone Guidelines:\n- Closeness 1-2 (Mentors / Industry / Weak ties): Respectful, concise, intellectually curious. Acknowledge their time is valuable.\n- Closeness 3-5 (Peers / Classmates / Friends): Warm, casual, collegial. Sound like a real college senior emailing a peer ("Hey [Name]", natural punctuation, zero corporate jargon).\n\nContent Rules:\n- NEVER use generic filler\n- NEVER state time elapsed since last contact.\n- Connect their recent interaction note or how you met to a concrete thought or current context instead of merely repeating the note back.\n- End with ONE specific, easy-to-answer question about their project, grad school, or current focus. Avoid open-ended burdens like "let me know when you have time to catch up."\n- Do not invent facts, meetings, or details not present in the provided history.\n- Respect whether interactions were mutual or one-sided (unanswered); do not assume a reply when the latest touchpoint was one-sided.\n- Explain why you are reaching out in a single sentence.\n- Include notes from all of the interactions provided, not just the most recent one, in a natural way that flows with the email.'
+NO_INVENTION_RULES = """
+- Keep the email body under 60 words.
+- NEVER say the sender did, started, read, applied to, finished, decided or is working on anything unless the history says so. If a note records a suggestion or plan, you may thank them for it or ask about it, but do not claim it was acted on.
+- Do not add personal details, feelings about specific events, or physical details that are not in the history."""
+PROMPT_VARIANTS = {
+    "original": CURRENT_PROMPT,
+    "strict_rules": CURRENT_PROMPT + NO_INVENTION_RULES,
+    "strict_rules_no_gap_filling": (
+        CURRENT_PROMPT
+        .replace("- Connect their recent interaction note or how you met to a concrete thought or current context instead of merely repeating the note back.",
+                 "- Refer to one specific thing from the history in your own words. Do not add new context that is not in the history.")
+        .replace("- Explain why you are reaching out in a single sentence.",
+                 "- Say why you are reaching out in one sentence, using only what is in the history (for example, to follow up on what you discussed).")
+        .replace("- Include notes from all of the interactions provided, not just the most recent one, in a natural way that flows with the email.",
+                 "- Mention only the one or two notes most worth following up on.")
+        + NO_INVENTION_RULES
+    ),
+}
+assert PROMPT_VARIANTS["strict_rules_no_gap_filling"].count("Do not add new context") == 1  # every replacement applied
+assert PROMPT_VARIANTS["strict_rules_no_gap_filling"] == _test.LLM_SYSTEM_INSTRUCTION, "Test.py's prompt should be version C"
+
+
 JUDGE_MODEL = "claude-opus-5-5"
 JUDGE_INSTRUCTION = """You check AI-drafted outreach emails for invented facts.
 
@@ -286,6 +313,8 @@ def main() -> None:
     p.add_argument("--max-retries", type=int, default=5, help="retries per call on 429/503, with waits")
     p.add_argument("--limit", type=int, default=None, help="only draft the first N contacts in the queue")
     p.add_argument("--no-llm", action="store_true")
+    p.add_argument("--prompt", choices=list(PROMPT_VARIANTS), default="strict_rules_no_gap_filling",
+                   help="system prompt to draft with (default: the one Test.py uses)")
     p.add_argument("--judge", action="store_true", help=f"fact-check each draft against its notes with {JUDGE_MODEL}")
     p.add_argument("--judge-file", type=Path, default=None, help="fact-check the drafts in an existing results file, then exit")
     p.add_argument("--out", type=Path, default=BENCH / "results.json")
@@ -302,6 +331,9 @@ def main() -> None:
         return
     results = {"as_of": as_of.isoformat(), "scoring": scoring_report(as_of), "drafts": None}
     clients = make_clients()
+    _test.LLM_SYSTEM_INSTRUCTION = PROMPT_VARIANTS[args.prompt]  # only for this run; Test.py itself is unchanged
+    results["prompt_variant"] = args.prompt
+    results["system_prompt"] = PROMPT_VARIANTS[args.prompt]
     if not args.no_llm and any(clients.values()):
         results["drafts"] = draft_report(clients, args.models, as_of, args.repeats, args.workers, args.max_retries, args.limit)
         if args.judge and clients["anthropic"]:
