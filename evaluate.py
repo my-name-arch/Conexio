@@ -1,8 +1,8 @@
 """Conexio benchmark: 25 synthetic contacts, scoring checks, and draft quality metrics.
 
   python evaluate.py --no-llm                        # scoring only (no API key needed)
-  python evaluate.py --models gemini-3.5-flash       # scoring + drafts (needs GEMINI_API_KEY in .env)
-  python evaluate.py --models gemini-3.5-flash --limit 10 --out benchmark/results_small.json
+  python evaluate.py                                 # scoring + drafts on claude-haiku-5-5 (needs ANTHROPIC_API_KEY)
+  python evaluate.py --models claude-haiku-5-5 gemini-3.5-flash --repeats 3 --out benchmark/results_compare.json
 
 Free-tier Gemini allows 20 requests per model per day; when that runs out, the remaining calls are skipped.
 Writes benchmark/*.csv (synthetic data) and benchmark/results.json. Never touches your real CSVs or draft cache.
@@ -11,23 +11,29 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import json
-import os
 from pathlib import Path
 import re
 import time
 
 from dotenv import load_dotenv
 import pandas as pd
-from pydantic import ValidationError
+from pydantic import BaseModel, Field
 
-from Test import (CANDIDATE_MODELS, DEFAULT_AS_OF, POLICY_REGIMES, _call_gemini_api,
-                  build_prompt_with_history, compute_urgency, load_queue_from_csvs)
+from Test import (CANDIDATE_MODELS, DEFAULT_AS_OF, MIN_NUDGE_INTERVAL_DAYS, POLICY_REGIMES, REPLY_GRACE_DAYS,
+                  _call_claude_api, _call_gemini_api,
+                  build_prompt_with_history, compute_urgency, load_queue_from_csvs, make_clients)
 
 load_dotenv()
 BENCH = Path("benchmark")
 CONTACTS_CSV, INTERACTIONS_CSV = BENCH / "contacts.csv", BENCH / "interactions.csv"
 MAX_WAIT_S = 180  # longest retry wait worth sitting through
-call_once = _call_gemini_api.__wrapped__  # skip tenacity retries so latency and schema adherence are measured raw
+
+
+def call_once(clients, model, prompt):
+    """One raw call with no built-in retries, so latency and schema adherence are measured honestly."""
+    if model.startswith("claude"):
+        return _call_claude_api(clients["anthropic"].with_options(max_retries=0), model, prompt)
+    return _call_gemini_api.__wrapped__(clients["gemini"], model, prompt)  # skip Test.py's tenacity retries
 
 # (name, category, how_we_met, closeness, relevance, [(days_before_as_of, channel, notes[, mutuality])])  # edge case
 # Interactions are "mutual" unless marked "one_sided" (an unanswered outreach).
@@ -81,6 +87,29 @@ def regime(params) -> dict:
     return {"lambda_0": l0, "beta_closeness": beta, "decay_threshold": thresh}
 
 
+def grace_period_checks(as_of) -> dict:
+    """Score a throwaway contact under different reply histories to test the 7-day grace period."""
+    import tempfile
+    tmp = Path(tempfile.mkdtemp())
+    pd.DataFrame([{"contact_id": 1, "name": "Test", "how_we_met": "", "closeness": 2, "relevance": 4}]).to_csv(tmp / "c.csv", index=False)
+
+    def score(history):  # history: [(days_before_as_of, mutuality)]
+        pd.DataFrame([{"interaction_id": i, "contact_id": 1, "date": (as_of - timedelta(days=d)).isoformat(), "channel": "email",
+                       "mutuality": m, "notes": ""} for i, (d, m) in enumerate(history)]).to_csv(tmp / "i.csv", index=False)
+        return load_queue_from_csvs(tmp / "c.csv", tmp / "i.csv", as_of).iloc[0]
+
+    fresh = score([(60, "mutual"), (REPLY_GRACE_DAYS - 4, "one_sided")])
+    stale = score([(60, "mutual"), (REPLY_GRACE_DAYS + 3, "one_sided")])
+    two_fresh = score([(60, "mutual"), (40, "one_sided"), (REPLY_GRACE_DAYS - 4, "one_sided")])
+    two_stale = score([(60, "mutual"), (40, "one_sided"), (REPLY_GRACE_DAYS + 3, "one_sided")])
+    return {
+        f"a message under {REPLY_GRACE_DAYS} days old is awaiting a reply, not unanswered":
+            bool(fresh["awaiting_reply"]) and fresh["consecutive_unanswered"] == 0 and not stale["awaiting_reply"] and stale["consecutive_unanswered"] == 1,
+        f"paused only after 2 messages each unanswered for {REPLY_GRACE_DAYS}+ days":
+            not two_fresh["is_abandoned"] and bool(two_stale["is_abandoned"]),
+    }
+
+
 def scoring_report(as_of) -> dict:
     # compute_urgency returns (decay_rate, half_life_days, decay_fraction, overdue_ratio, is_due, is_abandoned)
     u = compute_urgency
@@ -94,6 +123,9 @@ def scoring_report(as_of) -> dict:
         "2 unanswered in a row: abandoned, never due": u(5000, 3, 5, consecutive_one_sided=2)[5] and not u(5000, 3, 5, consecutive_one_sided=2)[4],
         "relevance 1 + closeness <= 2 never due": not any(u(5000, c, 1)[4] for c in (1, 2)),
         "closeness and relevance clamp to 1..5": u(40, 7, 3) == u(40, 5, 3) and u(40, 0, 3) == u(40, 1, 3) and u(40, 3, 6) == u(40, 3, 5),
+        f"never more often than every {MIN_NUDGE_INTERVAL_DAYS} days, at any pace": all(
+            u(0, c, r, **regime(p))[1] >= MIN_NUDGE_INTERVAL_DAYS for c in range(1, 6) for r in range(1, 6) for p in POLICY_REGIMES.values()),
+        **grace_period_checks(as_of),
     }
     queues = {r: load_queue_from_csvs(CONTACTS_CSV, INTERACTIONS_CSV, as_of, **regime(p)) for r, p in POLICY_REGIMES.items()}
     due_now = {r: {"due": int(q["is_due"].sum()), "abandoned": int(q["is_abandoned"].sum())} for r, q in queues.items()}
@@ -131,7 +163,7 @@ def score_draft(body: str) -> dict:
 def retry_wait(error: Exception, attempt: int) -> float | None:
     """Seconds to wait before retrying a rate-limit (429) or overload (503) error; None if not retryable."""
     msg = str(error)
-    if not any(code in msg for code in ("429", "503", "RESOURCE_EXHAUSTED", "UNAVAILABLE")):
+    if not any(code in msg for code in ("429", "503", "529", "RESOURCE_EXHAUSTED", "UNAVAILABLE", "overloaded", "rate_limit")):
         return None
     hinted = re.search(r"retry in ([\d.]+)s|retryDelay'?\"?:\s*'?\"?(\d+)s", msg)  # Gemini often says how long to wait
     if hinted:
@@ -158,7 +190,7 @@ def draft_report(client, models, as_of, repeats, workers, max_retries, limit=Non
             try:
                 d = call_once(client, model, build_prompt_with_history(row))
                 rec |= {"ok": True, "error": None, "subject": d.subject, "body": d.body, **score_draft(d.body)}
-            except ValidationError as e:
+            except ValueError as e:  # includes pydantic's ValidationError: the response didn't fit OutreachDraft
                 rec |= {"ok": False, "error": f"schema: {str(e)[:200]}"}
             except Exception as e:
                 rec |= {"ok": False, "error": f"api: {str(e)[:200]}"}
@@ -183,6 +215,50 @@ def draft_report(client, models, as_of, repeats, workers, max_retries, limit=Non
     return {"wall_clock_s": round(time.perf_counter() - start, 1), "summary": summarize(records), "records": records}
 
 
+JUDGE_MODEL = "claude-opus-5-5"
+JUDGE_INSTRUCTION = """You check AI-drafted outreach emails for invented facts.
+
+You get the contact record and interaction history the email was written from, then the email.
+List every specific factual claim in the email that the record does not support. Count claims such as:
+- things the sender says they did, are doing or decided (e.g. "I have started using dbt", "I just applied")
+- details about projects, events, meetings, places, dates or people that are not in the record
+- claims about what the recipient said, did or recommended beyond what the notes say
+
+Do not count: greetings, sign-offs, polite wishes ("I hope your fall is going well"), the closing question,
+general expressions of thanks or interest, or reasonable paraphrases and summaries of the notes.
+Set invented to true if the list is not empty."""
+
+
+class FactCheck(BaseModel):
+    unsupported_claims: list[str] = Field(description="Each specific claim in the email that the record does not support, quoted or closely paraphrased")
+    invented: bool = Field(description="True if unsupported_claims is not empty")
+
+
+def judge_records(clients, records, as_of, workers=4, judge_model=JUDGE_MODEL) -> None:
+    """Add 'invented' and 'unsupported_claims' to each successful draft record, judged by a stronger Claude model."""
+    queue = load_queue_from_csvs(CONTACTS_CSV, INTERACTIONS_CSV, as_of)
+    prompts = {row["name"]: build_prompt_with_history(row) for _, row in queue.iterrows()}
+    client = clients["anthropic"]
+
+    def judge(rec):
+        if not rec.get("ok"):
+            return
+        content = f"CONTACT RECORD AND HISTORY\n{prompts[rec['name']]}\nEMAIL\nSubject: {rec['subject']}\n\n{rec['body']}"
+        resp = client.messages.parse(model=judge_model, max_tokens=8000, system=JUDGE_INSTRUCTION,
+                                     messages=[{"role": "user", "content": content}],
+                                     output_format=FactCheck, output_config={"effort": "medium"})
+        if resp.stop_reason == "refusal" or resp.parsed_output is None:
+            rec["judge_error"] = f"stop_reason={resp.stop_reason}"
+            return
+        rec["invented"] = resp.parsed_output.invented
+        rec["unsupported_claims"] = resp.parsed_output.unsupported_claims
+        rec["judge_model"] = judge_model
+        print(f"  judged {rec['model']:<20} {rec['name']:<24} {'INVENTED' if rec['invented'] else 'ok'}", flush=True)
+
+    with ThreadPoolExecutor(workers) as ex:
+        list(ex.map(judge, records))
+
+
 def summarize(records) -> dict:
     summary = {}
     for model, g in pd.DataFrame(records).groupby("model"):
@@ -195,6 +271,9 @@ def summarize(records) -> dict:
                   "words_mean": round(ok["words"].mean(), 1), "words_var": round(ok["words"].var(), 1) if len(ok) > 1 else 0.0,
                   **{k: round(ok[k].mean(), 3) for k in ("under_60", "in_20_40", "one_question", "mentions_elapsed_time")},
                   "spearman_closeness_vs_formality": spearman(ok["closeness"], ok["formality"])}
+            if "invented" in ok and ok["invented"].notna().any():
+                judged = ok[ok["invented"].notna()]
+                s |= {"judged": len(judged), "invented_rate": round(judged["invented"].astype(bool).mean(), 3)}
         summary[model] = s
     return summary
 
@@ -207,15 +286,27 @@ def main() -> None:
     p.add_argument("--max-retries", type=int, default=5, help="retries per call on 429/503, with waits")
     p.add_argument("--limit", type=int, default=None, help="only draft the first N contacts in the queue")
     p.add_argument("--no-llm", action="store_true")
+    p.add_argument("--judge", action="store_true", help=f"fact-check each draft against its notes with {JUDGE_MODEL}")
+    p.add_argument("--judge-file", type=Path, default=None, help="fact-check the drafts in an existing results file, then exit")
     p.add_argument("--out", type=Path, default=BENCH / "results.json")
     args = p.parse_args()
 
     as_of = DEFAULT_AS_OF
     write_csvs(as_of)
+    if args.judge_file:  # re-judge saved drafts without generating new ones
+        saved = json.loads(args.judge_file.read_text(encoding="utf-8"))
+        judge_records(make_clients(), saved["drafts"]["records"], as_of)
+        saved["drafts"]["summary"] = summarize(saved["drafts"]["records"])
+        args.judge_file.write_text(json.dumps(saved, indent=2, default=str), encoding="utf-8")
+        print(pd.DataFrame(saved["drafts"]["summary"]).to_string())
+        return
     results = {"as_of": as_of.isoformat(), "scoring": scoring_report(as_of), "drafts": None}
-    if not args.no_llm and os.getenv("GEMINI_API_KEY"):
-        from google import genai
-        results["drafts"] = draft_report(genai.Client(api_key=os.getenv("GEMINI_API_KEY")), args.models, as_of, args.repeats, args.workers, args.max_retries, args.limit)
+    clients = make_clients()
+    if not args.no_llm and any(clients.values()):
+        results["drafts"] = draft_report(clients, args.models, as_of, args.repeats, args.workers, args.max_retries, args.limit)
+        if args.judge and clients["anthropic"]:
+            judge_records(clients, results["drafts"]["records"], as_of)
+            results["drafts"]["summary"] = summarize(results["drafts"]["records"])
     args.out.write_text(json.dumps(results, indent=2, default=str), encoding="utf-8")
 
     s = results["scoring"]

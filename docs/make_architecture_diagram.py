@@ -40,8 +40,8 @@ box(54, 104, 38, 13, "interactions.csv", "date · channel · notes\nmutual or on
 # 2. Decay engine
 box(14, 80, 72, 17, "Decay Engine", 
     "decay rate  λ = λ₀ · exp(−β(c−1) + γ(r−1) + b)      half-life  t½ = ln 2 / λ\n"
-    "b = 0.25 if the last message went unanswered\n"
-    "due when days since last contact ≥ t½  ·  abandoned after 2 unanswered in a row", "det")
+    "b = 0.25 once a message has gone 7+ days without a reply\n"
+    "due once days since last contact ≥ t½ (minimum 14)  ·  paused after 2 unanswered", "det")
 arrow(27, 104, 38, 97.6); arrow(73, 104, 62, 97.6)
 
 # 3. Queue
@@ -57,9 +57,9 @@ arrow(45, 64, 41, 58.6, "user selects a contact", lx=46, ly=61.2)
 box(70, 43.5, 22, 14.5, "Draft Cache", "key = name +\nSHA-256 of prompt", "det", title_size=10.5)
 arrow(64.6, 51.2, 69.4, 51.2)
 
-# 6. Gemini
-box(14, 22, 50, 15.5, "Gemini API (generates the draft)",
-    "structured JSON validated by Pydantic\nOutreachDraft: subject · body · tone_rationale\n3 retries → fallback models → template", "gen")
+# 6. AI model
+box(14, 22, 50, 15.5, "Claude Haiku 5.5 (Gemini as fallback)",
+    "structured JSON validated by Pydantic\nOutreachDraft: subject · body · tone_rationale\nretries → fallback model → template", "gen")
 arrow(39, 43.5, 39, 38.1, "cache miss", lx=40.5, ly=40.8)
 
 # 7. Human review
@@ -73,7 +73,7 @@ arrow(86.6, 8.5, 92.6, 110.5, color="#2E8B57", rad=0.18, label="logged check-in\
 
 # Legend: who decides what
 for i, (zone, text) in enumerate([("det", "Fixed code decides who and when"),
-                                   ("gen", "Gemini writes the words"),
+                                   ("gen", "The AI model writes the words"),
                                    ("human", "The person has the final say")]):
     fill, edge = ZONES[zone]
     x = 3 + i * 35

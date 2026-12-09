@@ -1,0 +1,75 @@
+{
+  "method": {
+    "fields_used": "sender, recipients, timestamp, subject line (no message bodies)",
+    "emails_in_headers_file": 496569,
+    "after_removing_folder_duplicates": 244343,
+    "max_recipients": 3,
+    "min_contact_days_per_pair": 5,
+    "reply_definition": "B sends A a 'RE:' message with the same subject within 30 days of A's thread-starting message"
+  },
+  "contact_gaps": {
+    "reciprocal_pairs": 4531,
+    "gaps_measured": 65628,
+    "median_of_pair_median_gaps_days": 8.0,
+    "pair_median_gap_p25_p75_days": [
+      4.0,
+      17.0
+    ],
+    "all_gaps_median_days": 5.0,
+    "all_gaps_p75_p90_days": [
+      15.0,
+      42.0
+    ],
+    "share_of_gaps_longer_than": {
+      "7_days": 0.388,
+      "17_days": 0.222,
+      "32_days": 0.13,
+      "58_days": 0.071,
+      "90_days": 0.043
+    },
+    "by_frequency_tier": {
+      "least frequent third": {
+        "pairs": 1731,
+        "median_gap_days": 12.5,
+        "contact_days_range": [
+          5,
+          7
+        ]
+      },
+      "middle third": {
+        "pairs": 1369,
+        "median_gap_days": 9.0,
+        "contact_days_range": [
+          8,
+          13
+        ]
+      },
+      "most frequent third": {
+        "pairs": 1431,
+        "median_gap_days": 5.5,
+        "contact_days_range": [
+          14,
+          242
+        ]
+      }
+    }
+  },
+  "reply_latency": {
+    "thread_starting_messages": 137014,
+    "replied_within_30_days": 9149,
+    "reply_rate": 0.067,
+    "latency_hours_median": 2.3,
+    "latency_hours_p75_p90_p95": [
+      20.4,
+      94.0,
+      175.0
+    ],
+    "share_of_replies_within": {
+      "1_hour": 0.37,
+      "1_day": 0.785,
+      "3_days": 0.878,
+      "7_days": 0.945,
+      "14_days": 0.978
+    }
+  }
+}

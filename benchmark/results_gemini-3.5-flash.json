@@ -75,7 +75,9 @@
         "in_20_40": 0.188,
         "one_question": 1.0,
         "mentions_elapsed_time": 0.0,
-        "spearman_closeness_vs_formality": -0.38
+        "spearman_closeness_vs_formality": -0.38,
+        "judged": 16,
+        "invented_rate": 0.688
       }
     },
     "records": [
@@ -95,7 +97,12 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 0.0,
-        "latency_s": 10.21
+        "latency_s": 10.21,
+        "invented": true,
+        "unsupported_claims": [
+          "I was organizing my files today and came across those Siena photos"
+        ],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -113,7 +120,12 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 0.0,
-        "latency_s": 6.74
+        "latency_s": 6.74,
+        "invented": true,
+        "unsupported_claims": [
+          "I've been exploring modern data infrastructure lately"
+        ],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -131,7 +143,12 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 1.0,
-        "latency_s": 9.41
+        "latency_s": 9.41,
+        "invented": true,
+        "unsupported_claims": [
+          "I wanted to update you after submitting the grad applications (the record mentions only a thank-you for a recommendation letter, not grad applications or that any were submitted)"
+        ],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -149,7 +166,12 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 1.0,
-        "latency_s": 7.0
+        "latency_s": 7.0,
+        "invented": true,
+        "unsupported_claims": [
+          "I have been using it [dbt] to rebuild my project portfolio"
+        ],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -167,7 +189,10 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 0.5,
-        "latency_s": 7.4
+        "latency_s": 7.4,
+        "invented": false,
+        "unsupported_claims": [],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -185,7 +210,13 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 1.0,
-        "latency_s": 520.46
+        "latency_s": 520.46,
+        "invented": true,
+        "unsupported_claims": [
+          "I was tweaking our Bayesian transit ridership model after looking back over the first chapter draft I sent",
+          "the prior distributions I set up in chapter one"
+        ],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -203,7 +234,10 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 1.0,
-        "latency_s": 10.3
+        "latency_s": 10.3,
+        "invented": false,
+        "unsupported_claims": [],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -221,7 +255,12 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 0.0,
-        "latency_s": 493.32
+        "latency_s": 493.32,
+        "invented": true,
+        "unsupported_claims": [
+          "As I consider similar paths (sender is considering a similar career move)"
+        ],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -239,7 +278,12 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 1.0,
-        "latency_s": 6.64
+        "latency_s": 6.64,
+        "invented": true,
+        "unsupported_claims": [
+          "The sender says they have been exploring feature attribution frameworks and recently revisited the seminar discussion on interpretable models while doing so."
+        ],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -257,7 +301,13 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 0.5,
-        "latency_s": 93.05
+        "latency_s": 93.05,
+        "invented": true,
+        "unsupported_claims": [
+          "\"as I wrap up my senior year\": nothing in the record says the sender is a senior or finishing school",
+          "\"our conversation regarding your team's focus\": the record has no notes on what was discussed, and nothing about Victor's team or its focus"
+        ],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -275,7 +325,12 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 0.5,
-        "latency_s": 11.73
+        "latency_s": 11.73,
+        "invented": true,
+        "unsupported_claims": [
+          "I am reaching out to check in as I finalize my capstone focus"
+        ],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -293,7 +348,13 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 0.5,
-        "latency_s": 4.53
+        "latency_s": 4.53,
+        "invented": true,
+        "unsupported_claims": [
+          "Switching from the weak F statistic to regression discontinuity using the Angrist and Pischke readings worked well",
+          "I just submitted my summer causal inference workshop application"
+        ],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -311,7 +372,10 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 0.5,
-        "latency_s": 7.56
+        "latency_s": 7.56,
+        "invented": false,
+        "unsupported_claims": [],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -329,7 +393,10 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 0.0,
-        "latency_s": 7.16
+        "latency_s": 7.16,
+        "invented": false,
+        "unsupported_claims": [],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -347,7 +414,10 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 0.0,
-        "latency_s": 8.51
+        "latency_s": 8.51,
+        "invented": false,
+        "unsupported_claims": [],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",
@@ -365,7 +435,14 @@
         "one_question": true,
         "mentions_elapsed_time": false,
         "formality": 1.0,
-        "latency_s": 7.26
+        "latency_s": 7.26,
+        "invented": true,
+        "unsupported_claims": [
+          "I recently revisited your guest lecture on causal inference",
+          "Your points on parallel trends (the record does not show the professor discussed parallel trends)",
+          "have been very helpful for my econometrics readings (the sender doing econometrics readings is not in the record)"
+        ],
+        "judge_model": "claude-opus-5-5"
       },
       {
         "model": "gemini-3.5-flash",

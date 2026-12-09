@@ -1,0 +1,10 @@
+# Install with: pip install -r requirements.txt
+# Versions are the ones the project was tested with (December 2026).
+anthropic>=2.19.0       # Claude Haiku drafts and the fact-checker
+google-genai>=3.7.0     # Gemini fallback
+pandas>=3.1.2
+pydantic>=2.14.4
+python-dotenv>=1.2.4
+streamlit>=1.68.0       # app.py
+tenacity>=9.1.4
+matplotlib>=3.11.2      # docs/make_architecture_diagram.py only

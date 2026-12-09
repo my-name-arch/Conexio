@@ -4,7 +4,7 @@
 
 ## 3.1 Overview
 
-Conexio is a three-stage pipeline with a person at the end of it (Figure 1). Contact records and interaction logs are stored in two CSV files. A decay engine reads them and decides which contacts are due for a follow-up. For a contact the user selects, a prompt builder assembles that person's history, and Google Gemini drafts a short check-in email. The user then reviews, edits and approves the draft in a Streamlit interface, and the approved check-in is written back to the interaction log. Writing it back resets that contact's decay clock, which closes the loop.
+Conexio is a three-stage pipeline with a person at the end of it (Figure 1). Contact records and interaction logs are stored in two CSV files. A decay engine reads them and decides which contacts are due for a follow-up. For a contact the user selects, a prompt builder assembles that person's history, and Claude Haiku 5.5 drafts a short check-in email (with Google Gemini as a fallback). The user then reviews, edits and approves the draft in a Streamlit interface, and the approved check-in is written back to the interaction log. Writing it back resets that contact's decay clock, which closes the loop.
 
 The system is written in Python. The core logic lives in a single module (`Test.py`), the interface in `app.py`, and the evaluation harness in `evaluate.py`.
 
@@ -24,9 +24,11 @@ The decay engine turns each contact's record into a follow-up decision. Each con
 
 λ = λ₀ · exp(−β(c − 1) + γ(r − 1) + b)
 
-where λ₀ = 0.04 is the base rate, β = 0.30 slows decay for closer ties, γ = 0.20 speeds it up for more relevant ties, and *b* = 0.25 is added when the most recent interaction was one-sided. The rate is never allowed to fall below 0.001. The half-life is t½ = ln 2 / λ, and a contact becomes **due** once the days since the last interaction reach its half-life. Section 2 derives this formulation in detail. [Check that Section 2 uses this updated formula with relevance and the one-sided term.]
+where λ₀ = 0.04 is the base rate, β = 0.30 slows decay for closer ties, γ = 0.20 speeds it up for more relevant ties, and *b* = 0.25 is added when the user's most recent message has gone unanswered for more than seven days. The rate is never allowed to fall below 0.001. The half-life is t½ = ln 2 / λ, with a minimum of 14 days, and a contact becomes **due** once the days since the last interaction reach its half-life. Section 2 derives this formulation in detail. [Check that Section 2 uses this updated formula with relevance and the one-sided term.]
 
-Three rules override the formula. A contact with relevance 1 and closeness 2 or lower is never nudged, since it is not worth maintaining. A contact with two unanswered messages in a row is marked **abandoned** and is not nudged again, which keeps the tool from repeatedly messaging someone who has not replied. Closeness and relevance values outside 1–5 are clamped into range.
+Several rules override the formula. A contact with relevance 1 and closeness 2 or lower is never nudged, since it is not worth maintaining. A contact with two unanswered messages in a row is marked **abandoned** (shown to the user as "paused") and is not nudged again, which keeps the tool from repeatedly messaging someone who has not replied. Closeness and relevance values outside 1–5 are clamped into range.
+
+Two further rules come from our analysis of the Enron email corpus (Section 4). A message counts as unanswered only after a **seven-day grace period**, because 94.5% of Enron replies arrived within a week; until then the contact is shown as awaiting a reply, and neither the faster decay nor the abandonment count applies. And no contact is nudged more often than **every 14 days**, because Enron coworkers were in contact about every 8 days, and a student's professional network should be contacted less often than daily colleagues.
 
 The engine supports three policy regimes, which the user selects in the interface:
 
@@ -54,15 +56,15 @@ A fixed system instruction tells the model how to write. Tone depends on closene
 
 ## 3.7 Structured output and validation
 
-The model does not return free text. Each request asks Gemini for JSON that matches a Pydantic schema, `OutreachDraft`, with three fields: a subject line, the email body, and a short description of the tone used. The response is validated against the schema before it is used, so a malformed or incomplete response is rejected rather than shown to the user. Requests use a temperature of 0.7, which allows some variety between drafts. In our benchmark, all of the drafts we received matched the schema (Section 4).
+The model does not return free text. Each request asks the model for JSON that matches a Pydantic schema, `OutreachDraft`, with three fields: a subject line, the email body, and a short description of the tone used. The response is validated against the schema before it is used, so a malformed or incomplete response is rejected rather than shown to the user. Claude Haiku 5.5 does not accept a custom sampling temperature, so drafts vary naturally between requests; it thinks briefly before answering, and we set its effort level to low because the emails are short. (Gemini requests use a temperature of 0.7.) In our benchmark, all of the drafts we received matched the schema (Section 4).
 
 ## 3.8 Failure handling
 
-Calls to a hosted model fail in ordinary ways: rate limits, overloaded servers and network errors. Conexio handles these in three layers. Each request is attempted up to three times, with increasing waits between attempts. If a model keeps failing, the system tries the next model in a fallback list. If every model fails, it returns a simple template draft built from how the user met the contact, and the interface marks it clearly as a fallback. The interface therefore always shows something the user can work with, and never presents a fallback as a real draft. [The fallback list currently names gemini-2.5-flash and gemini-2.0-flash, which our API key cannot use; change to gemini-3.5-flash before submission or describe this as a limitation.]
+Calls to a hosted model fail in ordinary ways: rate limits, overloaded servers and network errors. Conexio handles these in three layers. Failed requests are retried with increasing waits (by the Anthropic SDK for Claude, and up to three attempts for Gemini). If a model keeps failing, the system tries the next model in the fallback list: Claude Haiku 5.5, then Gemini 3.5-flash. If every model fails, it returns a simple template draft built from how the user met the contact, and the interface marks it clearly as a fallback. The interface therefore always shows something the user can work with, and never presents a fallback as a real draft.
 
 ## 3.9 Draft cache
 
-Generated drafts are saved in a local cache file. The cache key combines the contact's name with a SHA-256 fingerprint of the system instruction and the full prompt. If nothing about the request has changed, the saved draft is shown immediately with no API call. If anything changes, such as a new interaction, an edited system instruction or new user guidance, the fingerprint changes and a fresh draft is generated. The user can also force a new draft, which removes the saved one. The cache matters in practice: the free tier of the Gemini API allows only 20 requests per model per day, so repeated views of the same contact would otherwise use up the allowance quickly.
+Generated drafts are saved in a local cache file. The cache key combines the contact's name with a SHA-256 fingerprint of the system instruction and the full prompt. If nothing about the request has changed, the saved draft is shown immediately with no API call. If anything changes, such as a new interaction, an edited system instruction or new user guidance, the fingerprint changes and a fresh draft is generated. The user can also force a new draft, which removes the saved one. Each draft costs a fraction of a cent with Claude Haiku, but the cache still makes repeat views instant and keeps the Gemini fallback within its free tier of 20 requests per model per day.
 
 ## 3.10 Human review interface
 

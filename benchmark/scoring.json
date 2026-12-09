@@ -1,0 +1,65 @@
+{
+  "as_of": "2026-11-27",
+  "scoring": {
+    "checks": {
+      "decay fraction within [0,1], overdue ratio >= 0": true,
+      "day 0 and future dates: zero overdue, not due": true,
+      "closer ties have longer half-lives": true,
+      "more relevant ties have shorter half-lives": true,
+      "one-sided last contact shortens the half-life": true,
+      "2 unanswered in a row: abandoned, never due": true,
+      "relevance 1 + closeness <= 2 never due": true,
+      "closeness and relevance clamp to 1..5": true,
+      "never more often than every 14 days, at any pace": true,
+      "a message under 7 days old is awaiting a reply, not unanswered": "True",
+      "paused only after 2 messages each unanswered for 7+ days": true
+    },
+    "due_now": {
+      "baseline": {
+        "due": 16,
+        "abandoned": 1
+      },
+      "aggressive_networking": {
+        "due": 17,
+        "abandoned": 1
+      },
+      "relaxed_personal": {
+        "due": 8,
+        "abandoned": 1
+      }
+    },
+    "cadence": {
+      "baseline": {
+        "msgs_per_year": 494,
+        "never_nudged": 1,
+        "spearman_vs_closeness": -0.66,
+        "spearman_vs_relevance": 0.598
+      },
+      "aggressive_networking": {
+        "msgs_per_year": 602,
+        "never_nudged": 1,
+        "spearman_vs_closeness": -0.348,
+        "spearman_vs_relevance": 0.526
+      },
+      "relaxed_personal": {
+        "msgs_per_year": 253,
+        "never_nudged": 1,
+        "spearman_vs_closeness": -0.77,
+        "spearman_vs_relevance": 0.553
+      },
+      "fixed_14d": {
+        "msgs_per_year": 650,
+        "never_nudged": 0,
+        "spearman_vs_closeness": null,
+        "spearman_vs_relevance": null
+      },
+      "fixed_30d": {
+        "msgs_per_year": 300,
+        "never_nudged": 0,
+        "spearman_vs_closeness": null,
+        "spearman_vs_relevance": null
+      }
+    }
+  },
+  "drafts": null
+}

@@ -1,10 +1,8 @@
 from datetime import date
 import hashlib
 import json
-import os
 from pathlib import Path
 from dotenv import load_dotenv
-from google import genai
 import streamlit as st
 
 load_dotenv()
@@ -21,6 +19,7 @@ from Test import (
     build_prompt_with_history,
     ensure_csv_files,
     generate_draft,
+    make_clients,
     load_cache,
     load_queue_from_csvs,
     run_sensitivity_comparison,
@@ -30,13 +29,9 @@ st.set_page_config(page_title="Outreach Queue & Draft Studio", layout="wide")
 ensure_csv_files(DEFAULT_CONTACTS_CSV, DEFAULT_INTERACTIONS_CSV)
 
 if "client" not in st.session_state:
-    api_key = os.getenv("GEMINI_API_KEY")
-    if api_key:
-        try:
-            st.session_state.client = genai.Client(api_key=api_key)
-        except Exception:
-            st.session_state.client = None
-    else:
+    try:
+        st.session_state.client = make_clients()  # Claude (ANTHROPIC_API_KEY) and/or Gemini (GEMINI_API_KEY)
+    except Exception:
         st.session_state.client = None
 
 st.title("Outreach Queue & Draft Studio")
@@ -83,7 +78,7 @@ with st.sidebar:
                 if col in sens_df.columns
             ]
             st.subheader("Policy Comparison")
-            st.dataframe(sens_df[policy_cols], use_container_width=True)
+            st.dataframe(sens_df[policy_cols], width="stretch")
 
 l0, beta, thresh = POLICY_REGIMES[policy]
 queue_df = load_queue_from_csvs(
@@ -120,7 +115,7 @@ essential_queue_cols = [
     ]
     if col in view_df.columns
 ]
-st.dataframe(view_df[essential_queue_cols], use_container_width=True)
+st.dataframe(view_df[essential_queue_cols], width="stretch")
 
 if view_df.empty:
     st.info("No contacts match the active filters.")
@@ -188,12 +183,13 @@ if generate_clicked or regenerate_clicked:
             del cache[cache_key]
             cache_file.write_text(json.dumps(cache, indent=2), encoding="utf-8")
 
-    draft_result = generate_draft(
-        row,
-        st.session_state.client,
-        cache,
-        cache_file,
-    )
+    with st.spinner("Drafting..."):
+        draft_result = generate_draft(
+            row,
+            st.session_state.client,
+            cache,
+            cache_file,
+        )
     if len(draft_result) == 3:
         draft_text, was_cached, is_fallback = draft_result
     else:
@@ -202,12 +198,15 @@ if generate_clicked or regenerate_clicked:
 
     st.session_state[draft_state_key] = draft_text
 
-    if is_fallback:
-        st.error("⚠️ Daily quota exhausted (429) or API error across models. Showing fallback template.")
+    has_key = bool(st.session_state.client) and any(st.session_state.client.values())
+    if is_fallback and not has_key:
+        st.error("⚠️ No API key found. Add ANTHROPIC_API_KEY (or GEMINI_API_KEY) to .env. Showing fallback template.")
+    elif is_fallback:
+        st.error("⚠️ Every model failed (rate limit, outage or connection). Showing fallback template.")
     elif was_cached:
         st.info("Loaded from cache.")
     else:
-        st.success("Generated fresh draft via Gemini.")
+        st.success("Generated a fresh draft.")
 
 edited_draft = st.text_area(
     "Draft (review & edit before sending)",

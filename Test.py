@@ -4,7 +4,9 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import os
 import time
+import anthropic
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -19,12 +21,13 @@ DEFAULT_INTERACTIONS_CSV = Path("interactions.csv")
 DEFAULT_CACHE_PATH = Path(".drafts_cache.json")
 DEFAULT_AS_OF = date(2026, 11, 27)
 
-# Added fallback candidate models to bypass per-model free tier caps
+# Tried in order: Claude Haiku first (fast, paid key), then Gemini as a fallback.
+# gemini-2.5-flash and gemini-2.0-flash are no longer available to new Gemini keys.
 CANDIDATE_MODELS = [
-    "gemini-3.8-flash",
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
+    "claude-haiku-5-5",
+    "gemini-3.5-flash",
 ]
+CLAUDE_EFFORT = "low"  # short emails don't need much thinking; "low" keeps drafts fast and cheap
 TRANSIENT_MARKERS = ("503", "404", "UNAVAILABLE", "NOT_FOUND")
 
 LAMBDA_0 = 0.04
@@ -33,6 +36,11 @@ GAMMA_RELEVANCE = 0.20
 HALF_LIFE_THRESHOLD = 0.50
 ONE_SIDED_DECAY_BOOST = 0.25
 MAX_UNRECIPROCATED = 2
+# Calibrated against Enron email headers (see enron/): 94.5% of replies arrive within 7 days, so a message
+# only counts as unanswered after a 7-day grace period. Colleagues there emailed about every 8 days, so
+# Conexio never suggests contacting the same person more often than every 14 days.
+REPLY_GRACE_DAYS = 7
+MIN_NUDGE_INTERVAL_DAYS = 14
 
 POLICY_REGIMES: dict[str, tuple[float, float, float]] = {
     "baseline": (0.04, 0.30, 0.50),
@@ -135,6 +143,7 @@ def compute_urgency(
     gamma_relevance: float = GAMMA_RELEVANCE,
     decay_threshold: float = HALF_LIFE_THRESHOLD,
     max_unreciprocated: int = MAX_UNRECIPROCATED,
+    min_interval_days: float = MIN_NUDGE_INTERVAL_DAYS,
 ) -> tuple[float, float, float, float, bool, bool]:
     c = max(1, min(5, int(closeness)))
     rel = max(1, min(5, int(relevance)))
@@ -146,7 +155,7 @@ def compute_urgency(
 
     net_exponent = -beta_closeness * (c - 1) + gamma_relevance * (rel - 1) + mutuality_boost
     decay_rate = round(max(0.001, lambda_0 * math.exp(net_exponent)), 4)
-    half_life_days = round(math.log(2) / decay_rate, 4)
+    half_life_days = round(max(math.log(2) / decay_rate, float(min_interval_days)), 4)  # never nudge more often than the floor
     decay_fraction = round(1.0 - math.exp(-decay_rate * elapsed), 4)
     overdue_ratio = round(elapsed / half_life_days, 4)
 
@@ -197,6 +206,42 @@ def build_prompt_with_history(row: pd.Series) -> str:
     )
 
 
+def make_clients() -> dict:
+    """One client per provider whose API key is set in .env; None for a provider without a key."""
+    return {
+        "anthropic": anthropic.Anthropic() if os.getenv("ANTHROPIC_API_KEY") else None,
+        "gemini": genai.Client(api_key=os.getenv("GEMINI_API_KEY")) if os.getenv("GEMINI_API_KEY") else None,
+    }
+
+
+def _call_claude_api(client, model_name: str, prompt: str) -> OutreachDraft:
+    """Structured draft from Claude. The SDK retries rate limits and server errors itself (2 retries)."""
+    response = client.messages.parse(
+        model=model_name,
+        max_tokens=4000,  # room for the model's thinking plus a short email
+        system=LLM_SYSTEM_INSTRUCTION,
+        messages=[{"role": "user", "content": prompt}],
+        output_format=OutreachDraft,
+        output_config={"effort": CLAUDE_EFFORT},
+    )
+    if response.stop_reason == "refusal":
+        raise RuntimeError(f"refusal: Claude declined this request ({response.stop_details})")
+    if response.parsed_output is None:
+        raise ValueError(f"schema: no valid OutreachDraft in the response (stop_reason={response.stop_reason})")
+    return response.parsed_output
+
+
+def call_model(clients: dict, model_name: str, prompt: str) -> OutreachDraft:
+    """Send the prompt to whichever provider serves model_name."""
+    provider = "anthropic" if model_name.startswith("claude") else "gemini"
+    client = (clients or {}).get(provider)
+    if client is None:
+        raise RuntimeError(f"no API key for {provider} (needed for {model_name})")
+    if provider == "anthropic":
+        return _call_claude_api(client, model_name, prompt)
+    return _call_gemini_api(client, model_name, prompt)
+
+
 @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=2, min=2, max=10), reraise=True)
 def _call_gemini_api(client, model_name: str, prompt: str) -> OutreachDraft:
     response = client.models.generate_content(
@@ -212,7 +257,7 @@ def _call_gemini_api(client, model_name: str, prompt: str) -> OutreachDraft:
     return OutreachDraft.model_validate_json(response.text)
 
 
-def generate_draft(row: pd.Series, client, cache: dict, cache_path: Path) -> tuple[str, bool, bool]:
+def generate_draft(row: pd.Series, clients: dict, cache: dict, cache_path: Path) -> tuple[str, bool, bool]:
     """Return (formatted_draft_text, is_cached, is_fallback)."""
     first_name = str(row["name"]).strip().split()[0]
     prompt = build_prompt_with_history(row)
@@ -236,14 +281,14 @@ def generate_draft(row: pd.Series, client, cache: dict, cache_path: Path) -> tup
         f"Best,\nDooley"
     )
 
-    if client is None:
+    if not clients or not any(clients.values()):
         return fallback_draft, False, True
 
     last_error: Exception | None = None
 
     for model_name in CANDIDATE_MODELS:
         try:
-            draft: OutreachDraft = _call_gemini_api(client, model_name, prompt)
+            draft: OutreachDraft = call_model(clients, model_name, prompt)
             formatted = f"Subject: {draft.subject}\n\n{draft.body}"
             cache[cache_key] = draft.model_dump()
             try:
@@ -323,15 +368,19 @@ def load_queue_from_csvs(
         last_entry = history.iloc[-1]
         last_contact_date = last_entry["date"]
         last_mutuality = normalize_mutuality(last_entry.get("mutuality"), last_entry.get("channel", ""))
-        consecutive_unanswered = count_trailing_unreciprocated(history_records)
         days_since = max(0, (as_of - last_contact_date).days)
+        # A one-sided message sent within the grace period is still awaiting a reply, not unanswered yet.
+        awaiting_reply = last_mutuality == "one_sided" and days_since < REPLY_GRACE_DAYS
+        settled = history_records[:-1] if awaiting_reply else history_records
+        consecutive_unanswered = count_trailing_unreciprocated(settled)
+        scoring_mutuality = "mutual" if awaiting_reply else last_mutuality
 
         rate, half_life_days, decay_fraction, overdue_ratio, is_due, is_abandoned = compute_urgency(
             days_since=days_since,
             closeness=int(c["closeness"]),
             relevance=rel_val,
             consecutive_one_sided=consecutive_unanswered,
-            last_mutuality=last_mutuality,
+            last_mutuality=scoring_mutuality,
             lambda_0=lambda_0,
             beta_closeness=beta_closeness,
             gamma_relevance=gamma_relevance,
@@ -345,7 +394,8 @@ def load_queue_from_csvs(
             "closeness": int(c["closeness"]),
             "relevance": rel_val,
             "last_contact": last_contact_date.isoformat(),
-            "last_mutuality": last_mutuality,
+            "last_mutuality": last_mutuality,  # as logged; the prompt uses this so drafts never assume a reply
+            "awaiting_reply": awaiting_reply,
             "consecutive_unanswered": consecutive_unanswered,
             "days_since_contact": days_since,
             "half_life_days": half_life_days,
@@ -582,15 +632,15 @@ if __name__ == "__main__":
     generated_records: list[dict] = []
     if not due_for_drafts.empty:
         try:
-            client = genai.Client()
+            clients = make_clients()
         except Exception:
-            client = None
+            clients = None
 
         drafts_cache = load_cache(DEFAULT_CACHE_PATH)
         print("\n" + "=" * 50 + "\n=== Generated Drafts for Due Contacts ===\n" + "=" * 50)
 
         for idx, row in due_for_drafts.iterrows():
-            draft_text, was_cached, is_fallback = generate_draft(row, client, drafts_cache, DEFAULT_CACHE_PATH)
+            draft_text, was_cached, is_fallback = generate_draft(row, clients, drafts_cache, DEFAULT_CACHE_PATH)
             cache_tag = " (cached)" if was_cached else (" (fallback)" if is_fallback else "")
             print(
                 f"\n--- [Contact {idx + 1}] {row['name']} "
