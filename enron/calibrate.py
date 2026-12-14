@@ -94,6 +94,7 @@ reply_summary = {
     "reply_rate": round(answered / max(asked, 1), 3),
     "latency_hours_median": q(lat, 0.5),
     "latency_hours_p75_p90_p95": [q(lat, 0.75), q(lat, 0.9), q(lat, 0.95)],
+    "latency_hours_percentiles": {str(p): q(lat, p / 100) for p in range(1, 100)},  # for the cumulative chart
     "share_of_replies_within": {k: round(float((lat <= h).mean()), 3) for k, h in
                                 {"1_hour": 1, "1_day": 24, "3_days": 72, "7_days": 168, "14_days": 336}.items()},
 }
