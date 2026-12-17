@@ -6,7 +6,7 @@
 
 Conexio is a three-stage pipeline with a person at the end of it (Figure 1). Contact records and interaction logs are stored in two CSV files. A decay engine reads them and decides which contacts are due for a follow-up. For a contact the user selects, a prompt builder assembles that person's history, and Claude Haiku 5.5 drafts a short check-in email (with Google Gemini as a fallback). The user then reviews, edits and approves the draft in a Streamlit interface, and the approved check-in is written back to the interaction log. Writing it back resets that contact's decay clock, which closes the loop.
 
-The system is written in Python. The core logic lives in a single module (`Test.py`), the interface in `app.py`, and the evaluation harness in `evaluate.py`.
+The system is written in Python. The core logic lives in a single module (`Test.py`), the interface in `conexio_app.py`, and the evaluation harness in `evaluate.py`.
 
 ![Figure 1: Conexio system architecture](architecture.png)
 

@@ -119,6 +119,39 @@ def chart_prompt_experiment():
 
 
 # ---------------------------------------------------------------------------
+# 2b. Poster version of the prompt experiment: one panel, large type, labeled axes
+# ---------------------------------------------------------------------------
+def chart_prompt_poster():
+    versions = [("A. Original\nprompt", "results_claude-haiku-5-5.json"),
+                ("B. Stricter\nrules", "results_haiku_prompt_strict_rules.json"),
+                ("C. Stricter rules,\nno gap-filling", "results_haiku_prompt_no_gap_filling.json")]
+    stats = [bootstrap_ci(load_drafts(f), "invented") for _, f in versions]
+    means = [m for m, _, _ in stats]
+
+    fig, ax = plt.subplots(figsize=(10, 7.5))
+    x = range(len(stats))
+    ax.bar(x, means, width=0.55, color=BLUE)
+    ax.errorbar(x, means, yerr=[[m - lo for m, lo, _ in stats], [hi - m for m, _, hi in stats]],
+                fmt="none", ecolor=TEXT_2, elinewidth=2, capsize=9)
+    for i, (m, lo, hi) in enumerate(stats):
+        ax.text(i, hi + 0.03, f"{m:.0%}", ha="center", va="bottom", fontsize=30, fontweight="bold", color=TEXT)
+    ax.set_xticks(list(x), [label for label, _ in versions], fontsize=19, color=TEXT)
+    ax.set_xlabel("Prompt version tested", fontsize=21, labelpad=14, color=TEXT)
+    ax.set_ylabel("Drafts containing invented details", fontsize=21, labelpad=14, color=TEXT)
+    ax.set_ylim(0, 1.0)
+    ax.yaxis.set_major_formatter(PercentFormatter(1.0))
+    ax.tick_params(axis="y", labelsize=18)
+    ax.grid(axis="x", visible=False)
+    ax.set_title("Invented details dropped from 72% to 21%", loc="left", fontsize=26, fontweight="bold",
+                 color=TEXT, pad=34)
+    ax.text(0, 1.025, "Claude Haiku 5.5 · 125 drafts per prompt · whiskers show 95% confidence intervals",
+            transform=ax.transAxes, fontsize=15, color=TEXT_2, va="bottom")
+    for ext in ("png", "svg"):
+        fig.savefig(OUT / f"poster_prompt_experiment.{ext}", dpi=300)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
 # 3. Enron reply times
 # ---------------------------------------------------------------------------
 def chart_reply_times():
@@ -193,6 +226,7 @@ def chart_models():
 if __name__ == "__main__":
     chart_cadence()
     chart_prompt_experiment()
+    chart_prompt_poster()
     chart_reply_times()
     chart_models()
     print("Wrote", ", ".join(sorted(p.name for p in OUT.glob("*.png"))))

@@ -1,0 +1,4 @@
+# Default (light) theme for conexio_app.py. The sidebar's "Poster colours" switch overrides this with azure.
+[theme]
+base = "light"
+primaryColor = "#257de0"

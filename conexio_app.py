@@ -49,6 +49,43 @@ CLOSENESS_BY_LABEL = {v: k for k, v in CLOSENESS.items()}
 RELEVANCE_BY_LABEL = {v: k for k, v in RELEVANCE.items()}
 
 
+# Poster colour theme: white, black and azure (matches the printed poster)
+AZURE = "#1f4e79"
+POSTER_CSS = f"""
+<style>
+.stApp, [data-testid="stHeader"] {{ background-color: #ffffff; color: #000000; }}
+[data-testid="stSidebar"] {{ background-color: #eef3f9; }}
+.stApp h1, .stApp h2, .stApp h3 {{ color: {AZURE}; }}
+.stApp p, .stApp li, .stApp label {{ color: #000000; }}
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] p {{ color: {AZURE} !important; }}
+/* buttons */
+[data-testid="stBaseButton-primary"], [data-testid="stBaseLinkButton-primary"] {{
+    background-color: {AZURE} !important; border-color: {AZURE} !important; color: #ffffff !important;
+}}
+[data-testid="stBaseButton-primary"] p, [data-testid="stBaseLinkButton-primary"] p {{ color: #ffffff !important; }}
+[data-testid="stBaseButton-primary"]:hover, [data-testid="stBaseLinkButton-primary"]:hover {{
+    background-color: #173b5c !important; border-color: #173b5c !important;
+}}
+[data-testid="stBaseButton-secondary"]:hover {{ border-color: {AZURE} !important; color: {AZURE} !important; }}
+[data-testid="stBaseButton-secondary"]:hover p {{ color: {AZURE} !important; }}
+/* tabs */
+[data-testid="stTab"][aria-selected="true"], [data-testid="stTab"][aria-selected="true"] p {{ color: {AZURE} !important; }}
+[data-testid="stTab"][aria-selected="true"] div[data-rac]:empty {{ background-color: {AZURE} !important; }}
+/* sliders */
+[data-testid="stSlider"] div[data-rac][style*="translate(-50%, -50%)"] {{ background-color: {AZURE} !important; }}
+[data-testid="stSliderThumbValue"], [data-testid="stSliderThumbValue"] p {{ color: {AZURE} !important; border-color: {AZURE} !important; }}
+/* slider track: plain light azure instead of the red fill */
+[data-testid="stSlider"] div[data-orientation="horizontal"][style*="position: relative"] > div:empty {{ background-image: linear-gradient(#b9cbe0, #b9cbe0) !important; }}
+/* toggle switch and selected radio button */
+label[data-selected="true"] div:has(> div:empty):not(:has(p)) {{ background-color: {AZURE} !important; border-color: {AZURE} !important; }}
+/* cards */
+div[data-testid="stVerticalBlock"] {{ border-color: #b9cbe0; }}
+</style>
+"""
+# Five azure shades (light to dark) for the warmth levels, plus gray for the 50% line
+POSTER_CURVE_COLORS = ["#a9c3df", "#6f9cc8", "#3f78ad", "#1f4e79", "#0d2a45", "#999999"]
+
+
 def rhythm_days(closeness: int, relevance: int, s: dict, one_sided: bool = False) -> float:
     """Days between check-ins: the half-life from Test.py's decay formula."""
     c, r = max(1, min(5, int(closeness))), max(1, min(5, int(relevance)))
@@ -122,6 +159,8 @@ def log(name: str, notes: str, mutuality: str, channel: str = "email", when: dat
 # Sidebar: the user's outreach style, in words
 # ------------------------------------------------------------------
 with st.sidebar:
+    poster_theme = st.toggle("Poster colours (white · black · azure)", value=False,
+                             help="Switch between Streamlit's default colours and the poster's colour scheme.")
     st.header("Your outreach style")
     pace = st.select_slider("Overall pace", options=list(PACE), value="Balanced",
                             help="How often Conexio suggests reaching out, across everyone.")
@@ -135,6 +174,9 @@ with st.sidebar:
 settings = {"lambda_0": PACE[pace], "beta": PATIENCE[patience], "gamma": PRIORITY[priority]}
 queue = load_queue_from_csvs(DEFAULT_CONTACTS_CSV, DEFAULT_INTERACTIONS_CSV, as_of=as_of,
                              lambda_0=settings["lambda_0"], beta_closeness=settings["beta"], gamma_relevance=settings["gamma"])
+
+if poster_theme:
+    st.markdown(POSTER_CSS, unsafe_allow_html=True)
 
 st.title("Conexio")
 inbox_tab, people_tab, rhythm_tab = st.tabs(["Inbox", "People", "How Conexio decides"])
@@ -313,7 +355,7 @@ with rhythm_tab:
         index=pd.Index(days, name="Days since you last talked"),
     )
     curves["Nudge point (50%)"] = 50
-    st.line_chart(curves, y_label="Connection strength (%)")
+    st.line_chart(curves, y_label="Connection strength (%)", color=POSTER_CURVE_COLORS if poster_theme else None)
     st.caption(f"Conexio never suggests contacting the same person more often than every {MIN_NUDGE_INTERVAL_DAYS} days. "
                f"A message counts as unanswered only after {REPLY_GRACE_DAYS} days with no reply; then the connection fades a bit "
                "faster, so the follow-up nudge comes sooner. After two unanswered messages in a row, Conexio stops nudging you "
